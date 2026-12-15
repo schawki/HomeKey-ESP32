@@ -307,7 +307,7 @@ void NukiManager::begin(MqttManager* mqtt) {
     return;
   }
   m->queue = xQueueCreate(4, sizeof(Impl::Cmd));
-  xTaskCreatePinnedToCore(Impl::taskEntry, "nuki", 6144, m, 4, &m->task, 0);
+  xTaskCreatePinnedToCore(Impl::taskEntry, "nuki", 8192, m, 4, &m->task, 0);
 #else
   ESP_LOGI(TAG, "Nuki link not available in this build (no Bluetooth)");
 #endif
