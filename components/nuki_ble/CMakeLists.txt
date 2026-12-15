@@ -1,7 +1,10 @@
 # Nuki BLE support (NukiBleEsp32 library + passive scanner).
-# Only built when the NimBLE host is enabled (see sdkconfig.defaults.esp32s3);
-# on other targets the component is empty and the firmware has no Nuki support.
-if(CONFIG_BT_NIMBLE_ENABLED)
+# Built for ESP32-S3 only (Bluetooth/NimBLE is enabled in sdkconfig.defaults.esp32s3
+# and esp-nimble-cpp is only pulled for that target). The decision uses
+# IDF_TARGET because Kconfig values are not available while component
+# requirements are being resolved.
+idf_build_get_property(nuki_target IDF_TARGET)
+if(nuki_target STREQUAL "esp32s3")
   idf_component_register(
     SRCS "src/NukiBle.cpp" "src/NukiLock.cpp" "src/NukiLockUtils.cpp"
          "src/NukiUtils.cpp" "src/Crc16.cpp" "src/NukiBleScanner.cpp"
