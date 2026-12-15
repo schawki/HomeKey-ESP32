@@ -11,6 +11,7 @@
 #include "EthernetDriver.hpp"
 #include "fmt/ranges.h"
 #include "WebServerManager.hpp"
+#include "NukiManager.hpp"
 #include "ConfigManager.hpp"
 #include "automation/AutomationRegistry.hpp"
 #include "HomeSpan.h"
@@ -497,6 +498,10 @@ void WebServerManager::setupRoutes() {
       {"/eth_get_config", HTTP_GET, handleGetEthConfig, this},
       {"/automation/schema", HTTP_GET, handleAutomationSchema, this},
       {"/nfc_get_presets", HTTP_GET, handleGetNfcPresets, this},
+
+      // Nuki Bluetooth link
+      {"/nuki", HTTP_GET, handleNukiStatus, this},
+      {"/nuki", HTTP_POST, handleNukiCommand, this},
 
       // Action endpoints
       {"/reboot_device", HTTP_POST, handleReboot, this},
@@ -2823,4 +2828,113 @@ esp_err_t WebServerManager::handleCertificateDelete(httpd_req_t *req) {
   }
 
   return sendJsonError(req, "Failed to delete certificate", HTTPD_500);
+}
+
+// ============================================================================
+// Nuki Bluetooth link
+// ============================================================================
+
+esp_err_t WebServerManager::handleNukiStatus(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  const NukiManager::Status s = NukiManager::instance().status();
+  std::string response = JsonBuilder::object()
+      .addBool("supported", s.supported)
+      .addBool("enabled", s.enabled)
+      .addBool("enabledAfterReboot", s.enabledAfterReboot)
+      .addBool("pinSet", s.pinSet)
+      .addBool("paired", s.paired)
+      .addBool("pairing", s.pairing)
+      .addNumber("rssi", s.rssi)
+      .addNumber("lastBeaconAgeS", s.lastBeaconAgeS)
+      .addString("bleAddress", s.bleAddress.c_str())
+      .addString("lastAction", s.lastAction.c_str())
+      .addString("lastResult", s.lastResult.c_str())
+      .addString("lastSource", s.lastSource.c_str())
+      .addNumber("lastActionAgeS", s.lastActionAgeS)
+      .toStringUnformatted();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, response.c_str());
+  return ESP_OK;
+}
+
+// Body: {"cmd":"save","enabled":true,"pin":"123456"} | {"cmd":"pair"} |
+//       {"cmd":"unpair"} | {"cmd":"action","action":"unlock"}
+esp_err_t WebServerManager::handleNukiCommand(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  if (req->content_len >= 512) {
+    return sendJsonError(req, "Request body too large", "413 Payload Too Large");
+  }
+  std::vector<char> content(512, 0);
+  int ret = httpd_req_recv(req, content.data(), content.size() - 1);
+  if (ret <= 0) {
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+  JsonGuard obj(cJSON_Parse(content.data()));
+  if (!obj) {
+    return sendJsonError(req, "Invalid JSON");
+  }
+  const cJSON *cmdItem = cJSON_GetObjectItem(obj.get(), "cmd");
+  if (!cJSON_IsString(cmdItem)) {
+    return sendJsonError(req, "Missing 'cmd'");
+  }
+  const std::string cmd = cmdItem->valuestring;
+  NukiManager &nuki = NukiManager::instance();
+  bool ok = false;
+  std::string message;
+
+  if (cmd == "save") {
+    const cJSON *en = cJSON_GetObjectItem(obj.get(), "enabled");
+    const cJSON *pin = cJSON_GetObjectItem(obj.get(), "pin");
+    int64_t pinValue = -1;  // keep stored PIN
+    if (cJSON_IsString(pin) && pin->valuestring[0] != '\0') {
+      const std::string p = pin->valuestring;
+      if (p.size() > 6 || p.find_first_not_of("0123456789") != std::string::npos) {
+        return sendJsonError(req, "The PIN must be up to 6 digits");
+      }
+      pinValue = std::stoll(p);
+    }
+    ok = nuki.saveSettings(cJSON_IsTrue(en), pinValue);
+    message = ok ? "Saved. Enabling or disabling takes effect after a reboot." : "Could not save the settings";
+  } else if (cmd == "pair") {
+    ok = nuki.startPairing();
+    message = ok ? "Pairing started for 60 s: now hold the lock's button until its LED ring lights up"
+                 : "The Nuki link is not running (enable it and reboot first)";
+  } else if (cmd == "unpair") {
+    ok = nuki.unpair();
+    message = ok ? "Pairing data removed from this reader. Also delete the authorization in the Nuki app."
+                 : "The Nuki link is not running";
+  } else if (cmd == "action") {
+    const cJSON *a = cJSON_GetObjectItem(obj.get(), "action");
+    NukiManager::Action action;
+    if (!cJSON_IsString(a) || !NukiManager::actionFromName(a->valuestring, action)) {
+      return sendJsonError(req, "Unknown action");
+    }
+    ok = nuki.requestAction(action, "web", "Web UI");
+    message = ok ? "Action sent" : "The Nuki link is not ready (disabled, not paired or busy)";
+  } else {
+    return sendJsonError(req, "Unknown command");
+  }
+
+  std::string response = JsonBuilder::object()
+      .addBool("success", ok)
+      .addString("message", message.c_str())
+      .toStringUnformatted();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, response.c_str());
+  return ESP_OK;
 }

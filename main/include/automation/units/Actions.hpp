@@ -15,6 +15,7 @@
 #include "MqttManager.hpp"
 #include "HardwareManager.hpp"
 #include "GPIOAllocator.hpp"
+#include "NukiManager.hpp"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -132,12 +133,45 @@ struct DelayAction {
   }
 };
 
+#if CONFIG_BT_NIMBLE_ENABLED
+// --- nuki_action -----------------------------------------------------------
+// Params: "action" (unlock | lock | unlatch | lockngo | lockngo_unlatch),
+//         "suffix" (optional, shown in the Nuki app's activity log).
+// Queued to NukiManager, which talks to the lock over Bluetooth; this returns
+// immediately and the result is published on <client id>/nuki/result.
+struct NukiActionUnit {
+  static constexpr const char* kType = "nuki_action";
+  static constexpr const char* kLabel = "Nuki lock action";
+  static constexpr const char* kActionOptions[] = {"unlock", "lock", "unlatch", "lockngo", "lockngo_unlatch", nullptr};
+  static constexpr ParamDesc kParams[] = {
+      {"action", ParamDesc::Kind::Select, kActionOptions},
+      {"suffix", ParamDesc::Kind::String, nullptr},
+  };
+  static void execute(const EngineContext& ctx, const ParamMap& p) {
+    auto it = p.find("action");
+    NukiManager::Action action;
+    if (it == p.end() || !NukiManager::actionFromName(it->second, action)) {
+      if (ctx.services) ctx.services->logActionError("nuki_action: unknown action");
+      return;
+    }
+    auto sfx = p.find("suffix");
+    if (!NukiManager::instance().requestAction(action, "automation",
+                                               sfx == p.end() ? std::string{} : sfx->second)) {
+      if (ctx.services) ctx.services->logActionError("nuki_action: Nuki link not ready (disabled, not paired or busy)");
+    }
+  }
+};
+#endif
+
 } // namespace automation::units
 
 namespace automation {
 using units::GpioPulseAction;
 using units::GpioSetAction;
 using units::LockTargetAction;
+#if CONFIG_BT_NIMBLE_ENABLED
+using units::NukiActionUnit;
+#endif
 using units::MqttPublishAction;
 using units::DelayAction;
 
@@ -147,5 +181,8 @@ inline constexpr ActionUnit kActions[] = {
     makeActionUnit<LockTargetAction>(),
     makeActionUnit<MqttPublishAction>(),
     makeActionUnit<DelayAction>(),
+#if CONFIG_BT_NIMBLE_ENABLED
+    makeActionUnit<NukiActionUnit>(),
+#endif
 };
 } // namespace automation

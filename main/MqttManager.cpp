@@ -606,6 +606,28 @@ void MqttManager::publishHassDiscovery() {
         });
     }
 
+#if CONFIG_BT_NIMBLE_ENABLED
+    // Nuki Bluetooth link (see NukiManager): link state and last action result.
+    const std::string nukiStatusTopic = m_mqttConfig.mqttClientId + "/nuki/status";
+    publishConfig("Nuki link", "sensor/" + m_mqttConfig.mqttClientId + "/nuki_link/config", [&](JsonBuilder& p) {
+        cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_nuki_link").c_str()));
+        p.addString("state_topic", nukiStatusTopic.c_str());
+        p.addString("value_template", "{{ value_json.link }}");
+        p.addString("json_attributes_topic", nukiStatusTopic.c_str());
+        p.addString("entity_category", "diagnostic");
+        p.addString("icon", "mdi:bluetooth");
+        p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+    });
+    publishConfig("Nuki last action", "sensor/" + m_mqttConfig.mqttClientId + "/nuki_last_action/config", [&](JsonBuilder& p) {
+        cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_nuki_last_action").c_str()));
+        p.addString("state_topic", (m_mqttConfig.mqttClientId + "/nuki/result").c_str());
+        p.addString("value_template", "{{ value_json.action }}: {{ value_json.result }}");
+        p.addString("json_attributes_topic", (m_mqttConfig.mqttClientId + "/nuki/result").c_str());
+        p.addString("icon", "mdi:lock-smart");
+        p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+    });
+#endif
+
     ESP_LOGI(TAG, "HASS discovery messages published.");
 }
 
@@ -690,6 +712,10 @@ void MqttManager::logSSLError(const char* operation, esp_err_t error) {
 
 bool MqttManager::isConnected() const {
     return m_isConnected;
+}
+
+std::string MqttManager::clientId() const {
+    return m_mqttConfig.mqttClientId;
 }
 
 void MqttManager::publishMqttStatus(bool connected, MqttErrorCode errorCode, const std::string& errorMessage) {

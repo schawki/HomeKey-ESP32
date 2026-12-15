@@ -44,6 +44,11 @@ public:
     bool isConnected() const;
 
     /**
+     * @brief MQTT client ID, used as the root of this device's topics.
+     */
+    std::string clientId() const;
+
+    /**
      * @brief Gets the last MQTT error code.
      * @return The last error code.
      */

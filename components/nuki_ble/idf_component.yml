@@ -1,0 +1,6 @@
+dependencies:
+  esp-nimble-cpp:
+    git: https://github.com/h2zero/esp-nimble-cpp.git
+    version: 7b59fae24e36a286de51153c7d6f8088dcb30363
+    rules:
+      - if: "target in [esp32s3]"

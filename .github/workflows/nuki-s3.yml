@@ -1,0 +1,79 @@
+name: Nuki S3 build
+
+# Builds the ESP32-S3 firmware of this fork (Bluetooth + Nuki support, 8 MB
+# flash layout) for feature branches, and publishes a GitHub release with the
+# binaries when a version tag (vX.Y.Z-nuki.N) is pushed.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feature/**'
+    tags:
+      - 'v*-nuki.*'
+
+concurrency:
+  group: nuki-s3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: 'recursive'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build web UI
+        working-directory: data
+        run: |
+          bun install
+          bun run build
+          find dist -regex ".*\.\(html\|css\|br\|js\|json.gz\)" -delete
+
+      - name: Prepare build directories for Docker
+        run: |
+          mkdir -p build managed_components
+          sudo chown -R 1000:1000 build managed_components
+
+      - name: ESP-IDF build (esp32s3)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.5
+          target: esp32s3
+          path: '.'
+          extra_docker_args: >-
+            -v ${{ github.workspace }}/build:/project/build
+            -v ${{ github.workspace }}/managed_components:/project/managed_components
+          command: CI=true idf.py merge-bin && idf.py size
+
+      - name: Collect binaries
+        run: |
+          sudo chown -R $USER:$USER build
+          mkdir -p out
+          cp build/HomeKey-ESP32.bin out/esp32s3-nuki.firmware.ota.bin
+          cp build/merged-binary.bin out/esp32s3-nuki.firmware.factory.bin
+          ls -l out
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: esp32s3-nuki-firmware
+          path: out/*
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          prerelease: true
+          generate_release_notes: true

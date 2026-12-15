@@ -14,6 +14,7 @@
 #include "MqttManager.hpp"
 #include "automation/AutomationEngine.hpp"
 #include "WebServerManager.hpp"
+#include "NukiManager.hpp"
 #include <functional>
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_box.h>
@@ -223,6 +224,8 @@ void setup() {
   hardwareManager->begin();
   homekitLock->begin();
   lockManager->begin();
+  // Direct Bluetooth link to a Nuki lock (ESP32-S3 builds only; no-op otherwise).
+  NukiManager::instance().begin(mqttManager.get());
   pollHS = true;
 }
 /**
