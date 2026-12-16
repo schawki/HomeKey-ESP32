@@ -188,6 +188,42 @@ struct KeypadDoorbellTrigger {
   static bool matches(const EventContext&, const ParamMap&) { return true; }
 };
 
+// --- fingerprint -----------------------------------------------------------
+// Listens: FINGERPRINT_EVENT / FINGERPRINT_SCAN (EventFingerprint).
+// Filter: "result": "any" | "match" | "no_match",
+//         "id": enrolled finger number on the sensor (optional, match only).
+struct FingerprintTrigger {
+  static constexpr const char* kType = "fingerprint";
+  static constexpr const char* kLabel = "Fingerprint";
+  static inline const esp_event_base_t kBase = FINGERPRINT_EVENT;
+  static constexpr int32_t kId = FINGERPRINT_SCAN;
+  static constexpr const char* kResultOptions[] = {"match", "no_match", "any", nullptr};
+  static constexpr ParamDesc kParams[] = {
+      {"result", ParamDesc::Kind::Select, kResultOptions},
+      {"id", ParamDesc::Kind::String, nullptr, "result", "match"},
+  };
+  static bool matches(const EventContext& ctx, const ParamMap& f) {
+    if (ctx.size == 0) return false;
+    std::span<const uint8_t> payload(ctx.data, ctx.size);
+    std::error_code ec;
+    EventFingerprint ev = alpaca::deserialize<EventFingerprint>(payload, ec);
+    if (ec) return false;
+    // Unset result means "match": a rule must never open on an unknown finger
+    // by accident.
+    std::string result = "match";
+    if (auto it = f.find("result"); it != f.end() && !it->second.empty()) result = it->second;
+    if (result == "match" && !ev.matched) return false;
+    if (result == "no_match" && ev.matched) return false;
+    if (auto it = f.find("id"); it != f.end() && !it->second.empty()) {
+      if (!ev.matched) return false;
+      char* end = nullptr;
+      const long want = strtol(it->second.c_str(), &end, 10);
+      if (end == it->second.c_str() || *end != '\0' || want != ev.id) return false;
+    }
+    return true;
+  }
+};
+
 } // namespace automation::units
 
 namespace automation {
@@ -195,11 +231,13 @@ using units::LockStateTrigger;
 using units::NfcTapTrigger;
 using units::KeypadCodeTrigger;
 using units::KeypadDoorbellTrigger;
+using units::FingerprintTrigger;
 
 inline constexpr TriggerUnit kTriggers[] = {
     makeTriggerUnit<LockStateTrigger>(),
     makeTriggerUnit<NfcTapTrigger>(),
     makeTriggerUnit<KeypadCodeTrigger>(),
     makeTriggerUnit<KeypadDoorbellTrigger>(),
+    makeTriggerUnit<FingerprintTrigger>(),
 };
 } // namespace automation

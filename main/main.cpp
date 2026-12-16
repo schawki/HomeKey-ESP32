@@ -15,6 +15,7 @@
 #include "automation/AutomationEngine.hpp"
 #include "WebServerManager.hpp"
 #include "NukiManager.hpp"
+#include "FingerprintManager.hpp"
 #include <functional>
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_box.h>
@@ -226,6 +227,8 @@ void setup() {
   lockManager->begin();
   // Direct Bluetooth link to a Nuki lock (ESP32-S3 builds only; no-op otherwise).
   NukiManager::instance().begin(mqttManager.get());
+  // Optional R503 fingerprint sensor on a UART (disabled by default).
+  FingerprintManager::instance().begin();
   pollHS = true;
 }
 /**

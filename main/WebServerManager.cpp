@@ -12,6 +12,7 @@
 #include "fmt/ranges.h"
 #include "WebServerManager.hpp"
 #include "NukiManager.hpp"
+#include "FingerprintManager.hpp"
 #include "ConfigManager.hpp"
 #include "automation/AutomationRegistry.hpp"
 #include "HomeSpan.h"
@@ -270,7 +271,7 @@ void WebServerManager::begin() {
   bool isHttpsActive = !isApMode && shouldEnableHttps();
 
   httpd_ssl_config_t ssl_config = HTTPD_SSL_CONFIG_DEFAULT();
-  ssl_config.httpd.max_uri_handlers = 22;
+  ssl_config.httpd.max_uri_handlers = 24;
   ssl_config.httpd.max_open_sockets = 4;
   ssl_config.httpd.stack_size = 8192;
   ssl_config.httpd.uri_match_fn = httpd_uri_match_wildcard;
@@ -502,6 +503,8 @@ void WebServerManager::setupRoutes() {
       // Nuki Bluetooth link
       {"/nuki", HTTP_GET, handleNukiStatus, this},
       {"/nuki", HTTP_POST, handleNukiCommand, this},
+      {"/fingerprint", HTTP_GET, handleFingerprintStatus, this},
+      {"/fingerprint", HTTP_POST, handleFingerprintCommand, this},
 
       // Action endpoints
       {"/reboot_device", HTTP_POST, handleReboot, this},
@@ -2935,6 +2938,81 @@ esp_err_t WebServerManager::handleNukiCommand(httpd_req_t *req) {
   std::string response = JsonBuilder::object()
       .addBool("success", ok)
       .addString("message", message.c_str())
+      .toStringUnformatted();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, response.c_str());
+  return ESP_OK;
+}
+
+esp_err_t WebServerManager::handleFingerprintStatus(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  const FingerprintManager::Status s = FingerprintManager::instance().status();
+  std::string response = JsonBuilder::object()
+      .addBool("enabled", s.enabled)
+      .addBool("enabledAfterReboot", s.enabledAfterReboot)
+      .addNumber("rxPin", s.rxPin)
+      .addNumber("txPin", s.txPin)
+      .addBool("sensorFound", s.sensorFound)
+      .addString("error", s.error.c_str())
+      .addNumber("templateCount", s.templateCount)
+      .addString("lastResult", s.lastResult.c_str())
+      .addNumber("lastId", s.lastId)
+      .addNumber("lastScore", s.lastScore)
+      .addNumber("lastScanAgeS", s.lastScanAgeS)
+      .toStringUnformatted();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, response.c_str());
+  return ESP_OK;
+}
+
+// Body: {"cmd":"save","enabled":true,"rxPin":5,"txPin":6}
+esp_err_t WebServerManager::handleFingerprintCommand(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  if (req->content_len >= 256) {
+    return sendJsonError(req, "Request body too large", "413 Payload Too Large");
+  }
+  std::vector<char> content(256, 0);
+  int ret = httpd_req_recv(req, content.data(), content.size() - 1);
+  if (ret <= 0) {
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+  JsonGuard obj(cJSON_Parse(content.data()));
+  if (!obj) {
+    return sendJsonError(req, "Invalid JSON");
+  }
+  const cJSON *cmdItem = cJSON_GetObjectItem(obj.get(), "cmd");
+  if (!cJSON_IsString(cmdItem) || std::string(cmdItem->valuestring) != "save") {
+    return sendJsonError(req, "Unknown command");
+  }
+  const cJSON *en = cJSON_GetObjectItem(obj.get(), "enabled");
+  const cJSON *rx = cJSON_GetObjectItem(obj.get(), "rxPin");
+  const cJSON *tx = cJSON_GetObjectItem(obj.get(), "txPin");
+  auto pinOf = [](const cJSON *item) -> uint8_t {
+    if (!cJSON_IsNumber(item) || item->valueint < 0 || item->valueint > 255) return 255;
+    return static_cast<uint8_t>(item->valueint);
+  };
+  const std::string err = FingerprintManager::instance().saveSettings(cJSON_IsTrue(en), pinOf(rx), pinOf(tx));
+  if (!err.empty()) {
+    return sendJsonError(req, err);
+  }
+  std::string response = JsonBuilder::object()
+      .addBool("success", true)
+      .addString("message", "Saved. The change takes effect after a reboot.")
       .toStringUnformatted();
   httpd_resp_set_type(req, "application/json");
   httpd_resp_sendstr(req, response.c_str());

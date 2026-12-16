@@ -91,3 +91,11 @@ struct EventNfcStatus {
 struct EventKeypadCode {
     std::string code;
 };
+
+// A finger was read by the fingerprint sensor. `matched` is false when the
+// finger is not enrolled; `id` / `score` are only meaningful when matched.
+struct EventFingerprint {
+    bool matched;
+    uint16_t id;
+    uint16_t score;
+};
