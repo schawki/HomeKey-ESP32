@@ -132,11 +132,49 @@ struct NukiManager::Impl {
                   0, true);
   }
 
-  void publishResult(const char* action, const char* result, const char* source) {
+  void publishResult(const char* action, const char* result, const char* source, int errorCode) {
     if (!mqtt || !mqtt->isConnected()) return;
-    mqtt->publish(topic("result"),
-                  fmt::format(R"({{"action":"{}","result":"{}","source":"{}"}})", action, result, source),
-                  0, false);
+    std::string payload;
+    if (errorCode >= 0) {
+      payload = fmt::format(R"({{"action":"{}","result":"{}","source":"{}","error_code":"0x{:02X}","error":"{}"}})",
+                            action, result, source, errorCode, lockErrorName(errorCode));
+    } else {
+      payload = fmt::format(R"({{"action":"{}","result":"{}","source":"{}"}})", action, result, source);
+    }
+    mqtt->publish(topic("result"), payload, 0, false);
+  }
+
+  // Readable names for the error codes a Nuki lock reports (Smart Lock API).
+  static const char* lockErrorName(int code) {
+    switch (code) {
+      case 0x20: return "not authorized";
+      case 0x21: return "bad security PIN";
+      case 0x22: return "bad nonce";
+      case 0x23: return "bad parameter";
+      case 0x24: return "invalid authorization";
+      case 0x25: return "authorization disabled";
+      case 0x26: return "remote access not allowed";
+      case 0x27: return "outside allowed time";
+      case 0x28: return "too many PIN attempts";
+      case 0x40: return "auto unlock too recent";
+      case 0x41: return "position unknown";
+      case 0x42: return "motor blocked";
+      case 0x43: return "clutch failure";
+      case 0x44: return "motor timeout";
+      case 0x45: return "busy";
+      case 0x46: return "canceled";
+      case 0x47: return "not calibrated";
+      case 0x48: return "motor position limit";
+      case 0x49: return "motor low voltage";
+      case 0x4A: return "motor power failure";
+      case 0x4B: return "clutch power failure";
+      case 0x4C: return "battery too low";
+      case 0x4D: return "lock firmware update needed";
+      case 0xFD: return "bad CRC";
+      case 0xFE: return "bad length";
+      case 0xFF: return "unknown error";
+      default: return "error";
+    }
   }
 
 #if CONFIG_BT_NIMBLE_ENABLED
@@ -177,24 +215,35 @@ struct NukiManager::Impl {
     const auto lockAction = static_cast<NukiLock::LockAction>(static_cast<uint8_t>(c.action));
     const size_t suffixLen = strnlen(c.suffix, sizeof(c.suffix));
     Nuki::CmdResult r = Nuki::CmdResult::Error;
+    int errorCode = -1;
     for (int attempt = 1; attempt <= kActionRetries; ++attempt) {
       r = lock->lockAction(lockAction, 0, 0, suffixLen ? c.suffix : nullptr,
                            static_cast<uint8_t>(suffixLen));
+      errorCode = (r == Nuki::CmdResult::Failed || r == Nuki::CmdResult::Lock_Busy)
+                      ? static_cast<int>(static_cast<uint8_t>(lock->getLastError()))
+                      : -1;
       ESP_LOGI(TAG, "Action %s (from %s) attempt %d: %s", name, c.source, attempt, cmdResultName(r));
-      if (r == Nuki::CmdResult::Success) break;
-      vTaskDelay(pdMS_TO_TICKS(200));
+      // Retry only when the Bluetooth link failed (timeout / link error) or the
+      // lock was busy. When the lock answered with a refusal, retrying would
+      // only repeat the same refusal (and log it again on the lock).
+      const bool retry = r == Nuki::CmdResult::TimeOut || r == Nuki::CmdResult::Error ||
+                         r == Nuki::CmdResult::Lock_Busy;
+      if (!retry) break;
+      vTaskDelay(pdMS_TO_TICKS(r == Nuki::CmdResult::Lock_Busy ? 1000 : 200));
     }
-    recordResult(name, cmdResultName(r), c.source);
+    recordResult(name, cmdResultName(r), c.source, errorCode);
   }
 
-  void recordResult(const char* action, const char* result, const char* source) {
+  void recordResult(const char* action, const char* result, const char* source, int errorCode = -1) {
     lockStatus();
     status.lastAction = action;
     status.lastResult = result;
     status.lastSource = source;
+    status.lastErrorCode = errorCode;
+    status.lastError = errorCode >= 0 ? lockErrorName(errorCode) : "";
     lastActionTs = nowMs();
     unlockStatus();
-    publishResult(action, result, source);
+    publishResult(action, result, source, errorCode);
   }
 
   void handle(const Cmd& c) {

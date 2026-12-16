@@ -18,7 +18,13 @@
 		lastResult: string;
 		lastSource: string;
 		lastActionAgeS: number;
+		lastErrorCode?: number;
+		lastError?: string;
 	};
+
+	function hex(code: number) {
+		return '0x' + code.toString(16).toUpperCase().padStart(2, '0');
+	}
 
 	let status = $state<NukiStatus | null>(null);
 	let loadError = $state('');
@@ -135,7 +141,11 @@
 						<div>Security PIN: <span class="font-medium">{status.pinSet ? 'set' : 'not set'}</span></div>
 						{#if status.lastAction}
 							<div>
-								Last action: <span class="font-medium">{status.lastAction} → {status.lastResult}</span>
+								Last action:
+								<span class="font-medium {status.lastResult === 'success' ? '' : 'text-error'}">
+									{status.lastAction} → {status.lastResult}{#if status.lastErrorCode !== undefined && status.lastErrorCode >= 0}
+										({status.lastError}, {hex(status.lastErrorCode)}){/if}
+								</span>
 								<span class="text-base-content/60">({status.lastSource}, {ago(status.lastActionAgeS)})</span>
 							</div>
 						{/if}

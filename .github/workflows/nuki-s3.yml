@@ -62,6 +62,10 @@ jobs:
           mkdir -p out
           cp build/HomeKey-ESP32.bin out/esp32s3-nuki.firmware.ota.bin
           cp build/merged-binary.bin out/esp32s3-nuki.firmware.factory.bin
+          # Web UI image for the OTA page ("LittleFS" upload), sized for this
+          # fork's 256 KB partition. Built by the same esp_littlefs settings the
+          # firmware mounts it with.
+          cp build/spiffs.bin out/esp32s3-nuki.littlefs.bin
           ls -l out
 
       - name: Upload binaries

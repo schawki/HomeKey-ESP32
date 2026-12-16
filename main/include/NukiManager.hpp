@@ -40,6 +40,8 @@ public:
     std::string lastResult;   // e.g. "success", "timeout", "notPaired"
     std::string lastSource;   // e.g. "automation", "web"
     uint32_t lastActionAgeS = 0;
+    int lastErrorCode = -1;   // error code reported by the lock (-1 = none)
+    std::string lastError;    // readable name of lastErrorCode, e.g. "not calibrated"
   };
 
   static NukiManager& instance();

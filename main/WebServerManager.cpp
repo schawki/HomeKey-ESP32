@@ -2858,6 +2858,8 @@ esp_err_t WebServerManager::handleNukiStatus(httpd_req_t *req) {
       .addString("lastResult", s.lastResult.c_str())
       .addString("lastSource", s.lastSource.c_str())
       .addNumber("lastActionAgeS", s.lastActionAgeS)
+      .addNumber("lastErrorCode", s.lastErrorCode)
+      .addString("lastError", s.lastError.c_str())
       .toStringUnformatted();
   httpd_resp_set_type(req, "application/json");
   httpd_resp_sendstr(req, response.c_str());
