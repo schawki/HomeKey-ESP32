@@ -7,6 +7,7 @@
 	import Logo from '$lib/assets/favicon.png';
 	import NavigationMenu from '$lib/components/NavigationMenu.svelte';
 	import Notification from '$lib/components/Notification.svelte';
+	import SecurityBanner from '$lib/components/SecurityBanner.svelte';
   import { websocketState } from '$lib/stores/websocket.svelte';
   import type { LogEntry } from '$lib/types/api';
   import { logIdIncrement, logs } from '$lib/stores/logs.svelte';
@@ -82,6 +83,7 @@
 {:else}
   <!-- Normal App Layout -->
   <div class="flex flex-col h-dvh">
+    <SecurityBanner />
     <!-- Mobile Navbar -->
     <div class="navbar bg-base-100 lg:hidden sticky top-0 z-9999">
       <div class="navbar-start w-full">
