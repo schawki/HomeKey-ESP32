@@ -149,6 +149,14 @@
             <span class="text-sm font-medium">{systemInfo?.free_heap || "N/A"}</span>
           </div>
           <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
+            <span class="text-sm text-base-content/70">Lowest Free Heap (since boot)</span>
+            <span class="text-sm font-medium">{systemInfo?.min_free_heap || "N/A"}</span>
+          </div>
+          <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
+            <span class="text-sm text-base-content/70">Largest Free Block</span>
+            <span class="text-sm font-medium">{systemInfo?.largest_free_block || "N/A"}</span>
+          </div>
+          <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
             <span class="text-sm text-base-content/70">WiFi SSID</span>
             <span class="text-sm font-medium">{systemInfo?.wifi_ssid || "N/A"}</span>
           </div>

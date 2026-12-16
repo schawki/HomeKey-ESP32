@@ -2362,6 +2362,8 @@ std::string WebServerManager::getDeviceMetrics() {
   status.addString("type", "metrics");
   status.addNumber("uptime", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::duration<int64_t, std::micro>(esp_timer_get_time())).count());
   status.addNumber("free_heap", esp_get_free_heap_size());
+  status.addNumber("min_free_heap", esp_get_minimum_free_heap_size());
+  status.addNumber("largest_free_block", heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   status.addNumber("wifi_rssi", WiFi.RSSI());
   status.addBool("nfc_connected", m_nfcManager ? m_nfcManager->isConnected() : false);
   status.addNumber("nfc_reader_type", m_configManager.getConfig<espConfig::misc_config_t>().nfcReaderType);
