@@ -16,6 +16,7 @@
 #include "WebServerManager.hpp"
 #include "NukiManager.hpp"
 #include "FingerprintManager.hpp"
+#include "HeapMonitor.hpp"
 #include <functional>
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_box.h>
@@ -146,6 +147,8 @@ void setup() {
   if (err != ESP_OK) {
     ESP_LOGE("Main", "Failed to create default event loop: %d", err);
   }
+  // Diagnostics: when the lowest free heap is reached and what was going on.
+  HeapMonitor::begin();
   // Why did we just boot? Without this a crash-reboot is indistinguishable in
   // the logs from a hang: the log simply stops and later resumes. The reset
   // reason separates a software panic from a watchdog timeout from a brownout,

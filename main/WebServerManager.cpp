@@ -13,6 +13,7 @@
 #include "WebServerManager.hpp"
 #include "NukiManager.hpp"
 #include "FingerprintManager.hpp"
+#include "HeapMonitor.hpp"
 #include "ConfigManager.hpp"
 #include "automation/AutomationRegistry.hpp"
 #include "HomeSpan.h"
@@ -2120,6 +2121,7 @@ void WebServerManager::addWebSocketClient(int fd) {
     m_wsClients.emplace_back(std::make_unique<WsClient>(
         fd, m_wsClientGeneration.load(std::memory_order_relaxed)));
   }
+  HeapMonitor::setWsClients(static_cast<int>(m_wsClients.size()));
 }
 
 void WebServerManager::removeWebSocketClient(int fd) {
@@ -2134,6 +2136,7 @@ void WebServerManager::removeWebSocketClient(int fd) {
     if (it != m_wsClients.end()) {
       m_wsClients.erase(it);
       remaining = m_wsClients.size();
+      HeapMonitor::setWsClients(static_cast<int>(remaining));
       stopTimer = m_wsClients.empty();
       removed = true;
       m_wsClientGeneration.fetch_add(1, std::memory_order_relaxed);
@@ -2364,6 +2367,18 @@ std::string WebServerManager::getDeviceMetrics() {
   status.addNumber("free_heap", esp_get_free_heap_size());
   status.addNumber("min_free_heap", esp_get_minimum_free_heap_size());
   status.addNumber("largest_free_block", heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  {
+    const HeapMonitor::Snapshot hm = HeapMonitor::snapshot();
+    const int64_t nowMs = esp_timer_get_time() / 1000;
+    status.addNumber("min_heap_age_s", hm.minAtMs >= 0 ? static_cast<int64_t>((nowMs - hm.minAtMs) / 1000) : -1);
+    status.addNumber("min_heap_hap_clients", hm.hapClientsAtMin);
+    status.addNumber("min_heap_ws_clients", hm.wsClientsAtMin);
+    status.addNumber("min_heap_wifi_drops", hm.wifiDropsAtMin);
+    status.addNumber("hap_clients", hm.hapClientsNow);
+    status.addNumber("hap_clients_max", hm.hapClientsMax);
+    status.addNumber("wifi_drops", hm.wifiDrops);
+    status.addNumber("reset_reason", static_cast<int>(esp_reset_reason()));
+  }
   status.addNumber("wifi_rssi", WiFi.RSSI());
   status.addBool("nfc_connected", m_nfcManager ? m_nfcManager->isConnected() : false);
   status.addNumber("nfc_reader_type", m_configManager.getConfig<espConfig::misc_config_t>().nfcReaderType);

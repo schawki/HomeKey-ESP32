@@ -1,4 +1,20 @@
 <script lang="ts">
+  function minHeapTime(ageS: number) {
+    const d = new Date(Date.now() - ageS * 1000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const sameDay = new Date().toDateString() === d.toDateString();
+    return (sameDay ? '' : `${pad(d.getDate())}/${pad(d.getMonth() + 1)} `) + `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  const RESET_REASONS: Record<number, string> = {
+    0: 'unknown', 1: 'power on', 2: 'reset pin', 3: 'software restart', 4: 'crash (panic)',
+    5: 'watchdog (interrupt)', 6: 'watchdog (task)', 7: 'watchdog (other)', 8: 'deep sleep wake',
+    9: 'brownout (low voltage)', 10: 'SDIO', 11: 'USB', 12: 'JTAG', 13: 'eFuse error',
+    14: 'power glitch', 15: 'CPU lockup'
+  };
+  function resetReasonName(code: number) {
+    return RESET_REASONS[code] ?? `code ${code}`;
+  }
+
   import type { HKInfo } from "$lib/types/api";
   import { systemInfo } from "$lib/stores/system.svelte.js";
   import { calculateWifiSignal } from "$lib/utils/wifi.js";
@@ -150,7 +166,26 @@
           </div>
           <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
             <span class="text-sm text-base-content/70">Lowest Free Heap (since boot)</span>
-            <span class="text-sm font-medium">{systemInfo?.min_free_heap || "N/A"}</span>
+            <span class="text-sm font-medium text-right">
+              {systemInfo?.min_free_heap || "N/A"}
+              {#if (systemInfo?.min_heap_age_s ?? -1) >= 0}
+                <span class="block text-xs text-base-content/60">
+                  at {minHeapTime(systemInfo.min_heap_age_s ?? 0)} · HomeKit connections: {systemInfo.min_heap_hap_clients} · web clients: {systemInfo.min_heap_ws_clients} · Wi-Fi drops so far: {systemInfo.min_heap_wifi_drops}
+                </span>
+              {/if}
+            </span>
+          </div>
+          <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
+            <span class="text-sm text-base-content/70">HomeKit connections (now / max)</span>
+            <span class="text-sm font-medium">{systemInfo?.hap_clients ?? 0} / {systemInfo?.hap_clients_max ?? 0}</span>
+          </div>
+          <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
+            <span class="text-sm text-base-content/70">Wi-Fi drops (since boot)</span>
+            <span class="text-sm font-medium">{systemInfo?.wifi_drops ?? 0}</span>
+          </div>
+          <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
+            <span class="text-sm text-base-content/70">Last restart reason</span>
+            <span class="text-sm font-medium">{resetReasonName(systemInfo?.reset_reason ?? 0)}</span>
           </div>
           <div class="flex items-center justify-between py-2 px-3 bg-base-100 rounded-lg">
             <span class="text-sm text-base-content/70">Largest Free Block</span>
