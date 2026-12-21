@@ -606,6 +606,7 @@ void WebServerManager::setupCaptivePortalRoutes() {
 // ============================================================================
 
 WebServerManager *WebServerManager::getInstance(httpd_req_t *req) {
+  HeapMonitor::noteHttpRequest(req->uri); // diagnostics: which request preceded a heap low
   return static_cast<WebServerManager *>(req->user_ctx);
 }
 
@@ -2394,6 +2395,8 @@ std::string WebServerManager::getDeviceMetrics() {
     status.addNumber("min_heap_age_s", hm.minAtMs >= 0 ? static_cast<int64_t>((nowMs - hm.minAtMs) / 1000) : -1);
     status.addNumber("min_heap_hap_clients", hm.hapClientsAtMin);
     status.addNumber("min_heap_ws_clients", hm.wsClientsAtMin);
+    status.addNumber("min_heap_web_conns", hm.webConnsAtMin);
+    status.addString("min_heap_requests", hm.requestsAtMin);
     status.addNumber("min_heap_wifi_drops", hm.wifiDropsAtMin);
     status.addNumber("hap_clients", hm.hapClientsNow);
     status.addNumber("hap_clients_max", hm.hapClientsMax);

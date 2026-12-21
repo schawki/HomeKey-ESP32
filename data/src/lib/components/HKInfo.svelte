@@ -171,7 +171,11 @@
               {#if (systemInfo?.min_heap_age_s ?? -1) >= 0}
                 <span class="block text-xs text-base-content/60">
                   at {minHeapTime(systemInfo.min_heap_age_s ?? 0)} · HomeKit connections: {systemInfo.min_heap_hap_clients} · web clients: {systemInfo.min_heap_ws_clients} · Wi-Fi drops so far: {systemInfo.min_heap_wifi_drops}
+                  {#if (systemInfo.min_heap_web_conns ?? -1) >= 0} · web connections: {systemInfo.min_heap_web_conns}{/if}
                 </span>
+                {#if systemInfo.min_heap_requests}
+                  <span class="block text-xs text-base-content/60 break-all">last web requests: {systemInfo.min_heap_requests}</span>
+                {/if}
               {/if}
             </span>
           </div>

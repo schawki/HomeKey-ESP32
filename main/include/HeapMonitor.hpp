@@ -18,10 +18,14 @@ struct Snapshot {
   int hapClientsNow = 0;
   int hapClientsMax = 0;         // most HomeKit connections seen at once
   uint32_t wifiDrops = 0;        // Wi-Fi disconnections since boot
+  int webConnsAtMin = -1;        // open web server connections at that moment
+  char requestsAtMin[160] = {};  // last web requests before that moment, newest first
 };
 
 void begin();
 Snapshot snapshot();
 /// Called by the web server when its WebSocket client list changes.
 void setWsClients(int count);
+/// Called by the web server at the start of each HTTP request (diagnostics).
+void noteHttpRequest(const char* uri);
 } // namespace HeapMonitor
