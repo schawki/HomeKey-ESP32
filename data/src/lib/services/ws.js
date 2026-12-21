@@ -1,4 +1,5 @@
 import { updateWebsocketState } from '../stores/websocket.svelte.js';
+import { notifications } from '../stores/notifications.svelte.js';
 
 /**
  * @template T
@@ -203,6 +204,15 @@ class WSService {
       const parsedData = JSON.parse(event.data);
       if (parsedData && parsedData.type === 'pong') {
         this._lastPongTime = Date.now();
+        return;
+      }
+      if (parsedData && parsedData.type === 'replaced') {
+        // The board keeps one live page at a time (memory): another page took over.
+        this._shouldReconnect = false;
+        notifications.addWarning(
+          'This page was opened in another tab or window: live updates stopped here. Reload this page to use it again.',
+          0
+        );
         return;
       }
       this._emit({ type: 'message', data: parsedData, raw: event.data });
