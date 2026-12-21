@@ -276,7 +276,7 @@ void WebServerManager::begin() {
 
   httpd_ssl_config_t ssl_config = HTTPD_SSL_CONFIG_DEFAULT();
   ssl_config.httpd.max_uri_handlers = 28;
-  ssl_config.httpd.max_open_sockets = 4;
+  ssl_config.httpd.max_open_sockets = 3; // fewer parallel file downloads: each one holds up to ~6 KB of network buffers
   ssl_config.httpd.stack_size = 8192;
   ssl_config.httpd.uri_match_fn = httpd_uri_match_wildcard;
   ssl_config.httpd.lru_purge_enable = true;

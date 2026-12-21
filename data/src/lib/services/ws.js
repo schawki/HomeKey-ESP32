@@ -74,9 +74,12 @@ class WSService {
       connectionTimeout: 5000,
       pingInterval: 10000,
       pongTimeout: 5000,
-      backoffInitialDelay: 1000,
+      // First retry after 20 s: when the board restarts (update, settings), it
+      // needs that long to start HomeKit, Bluetooth and MQTT. Reconnecting (and
+      // reloading the interface) during that time can exhaust its memory.
+      backoffInitialDelay: 20000,
       backoffMaxDelay: 30000,
-      backoffMultiplier: 2,
+      backoffMultiplier: 1.5,
     };
   }
 
