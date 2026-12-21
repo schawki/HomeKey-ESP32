@@ -2120,17 +2120,15 @@ esp_err_t WebServerManager::handleWebSocket(httpd_req_t *req) {
 }
 
 void WebServerManager::addWebSocketClient(int fd) {
-  // One live connection at a time: each one costs several KB of RAM on boards
-  // without PSRAM. The newest page wins; older pages are told why they stop
-  // receiving live updates, and do not reconnect by themselves.
+  // One live page at a time: each connection costs several KB of RAM on boards
+  // without PSRAM. The newest page wins: older pages are told so ("replaced")
+  // and close their own connection without reconnecting. The server does not
+  // cut them itself, so the message is delivered before the connection ends.
   std::vector<int> replaced;
   {
     std::scoped_lock lock(m_wsClientsMutex);
     for (const auto &c : m_wsClients)
       if (c->fd != fd) replaced.push_back(c->fd);
-    m_wsClients.erase(std::remove_if(m_wsClients.begin(), m_wsClients.end(),
-                                     [fd](const std::unique_ptr<WsClient> &c) { return c->fd != fd; }),
-                      m_wsClients.end());
     auto it = std::find_if(
         m_wsClients.begin(), m_wsClients.end(),
         [fd](const std::unique_ptr<WsClient> &c) { return c->fd == fd; });
@@ -2138,14 +2136,12 @@ void WebServerManager::addWebSocketClient(int fd) {
       m_wsClients.emplace_back(std::make_unique<WsClient>(
           fd, m_wsClientGeneration.load(std::memory_order_relaxed)));
     }
-    if (!replaced.empty()) m_wsClientGeneration.fetch_add(1, std::memory_order_relaxed);
     HeapMonitor::setWsClients(static_cast<int>(m_wsClients.size()));
   }
   static const char kReplaced[] = "{\"type\":\"replaced\"}";
   for (int old : replaced) {
-    ESP_LOGI(TAG, "WebSocket client fd=%d replaced by fd=%d (one live page at a time)", old, fd);
+    ESP_LOGI(TAG, "WebSocket client fd=%d asked to leave: fd=%d is the live page now", old, fd);
     queue_ws_frame(old, reinterpret_cast<const uint8_t *>(kReplaced), sizeof(kReplaced) - 1, HTTPD_WS_TYPE_TEXT);
-    if (m_server) httpd_sess_trigger_close(m_server, old);
   }
 }
 

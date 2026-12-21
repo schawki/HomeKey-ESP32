@@ -208,7 +208,8 @@ class WSService {
       }
       if (parsedData && parsedData.type === 'replaced') {
         // The board keeps one live page at a time (memory): another page took over.
-        this._shouldReconnect = false;
+        // Close this connection ourselves and do not reconnect.
+        this.disconnect();
         notifications.addWarning(
           'This page was opened in another tab or window: live updates stopped here. Reload this page to use it again.',
           0
