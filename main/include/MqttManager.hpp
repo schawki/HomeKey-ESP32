@@ -69,6 +69,11 @@ public:
     void addConnectedHook(std::function<void()> hook);
 
     /**
+     * @brief Republishes the Home Assistant discovery messages (when enabled).
+     */
+    void republishDiscovery();
+
+    /**
      * @brief Gets the last MQTT error code.
      * @return The last error code.
      */

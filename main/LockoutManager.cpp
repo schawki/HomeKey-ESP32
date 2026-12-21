@@ -383,7 +383,7 @@ std::string LockoutManager::saveSettings(const Settings& s) {
   m->notifyChanged();
   // Home Assistant entities depend on these two settings.
   if ((unlockChanged || pinBefore != v.tamperPin) && m->mqtt && m->mqtt->isConnected()) {
-    m->mqtt->publishHassDiscovery();
+    m->mqtt->republishDiscovery();
   }
   return {};
 }

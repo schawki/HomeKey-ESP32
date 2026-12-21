@@ -808,6 +808,10 @@ void MqttManager::addSubscription(const std::string& topic, std::function<void(c
     }
 }
 
+void MqttManager::republishDiscovery() {
+    if (m_isConnected && m_mqttConfig.hassMqttDiscoveryEnabled) publishHassDiscovery();
+}
+
 void MqttManager::addConnectedHook(std::function<void()> hook) {
     std::scoped_lock lock(m_extraMutex);
     m_connectedHooks.push_back(std::move(hook));
