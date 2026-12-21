@@ -52,3 +52,9 @@ ESP_EVENT_DECLARE_BASE(FINGERPRINT_EVENT);
 enum {
     FINGERPRINT_SCAN,
 };
+
+ESP_EVENT_DECLARE_BASE(LOCKOUT_EVENT);
+enum {
+    LOCKOUT_CHANGED,   // lockout / tamper / suspension state changed (no payload)
+    LOCKOUT_ATTEMPT,   // an opening was refused (payload: JSON text)
+};

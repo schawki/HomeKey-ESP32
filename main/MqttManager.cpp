@@ -1,6 +1,7 @@
 #include "fmt/ranges.h"
 #include "config.hpp"
 #include "MqttManager.hpp"
+#include "LockoutManager.hpp"
 #include "LockManager.hpp"
 #include "ConfigManager.hpp"
 #include "JsonGuard.hpp"
@@ -346,9 +347,21 @@ void MqttManager::onConnected() {
         if (ret < 0) ESP_LOGW(TAG, "Failed to subscribe to lockCustomStateCmd");
     }
 
+    std::vector<std::function<void()>> hooks;
+    {
+        std::scoped_lock lock(m_extraMutex);
+        for (const auto& sub : m_extraSubscriptions) {
+            if (esp_mqtt_client_subscribe(m_client, sub.topic.c_str(), 1) < 0) {
+                ESP_LOGW(TAG, "Failed to subscribe to %s", sub.topic.c_str());
+            }
+        }
+        hooks = m_connectedHooks;
+    }
+
     if (m_mqttConfig.hassMqttDiscoveryEnabled) {
         publishHassDiscovery();
     }
+    for (auto& hook : hooks) hook();
 }
 
 /**
@@ -362,6 +375,16 @@ void MqttManager::onConnected() {
  */
 void MqttManager::onData(const std::string& topic, const std::string& data) {
     ESP_LOGI(TAG, "Received message on topic '%s': %s", topic.c_str(), data.c_str());
+    {
+        std::function<void(const std::string&)> handler;
+        {
+            std::scoped_lock lock(m_extraMutex);
+            for (const auto& sub : m_extraSubscriptions) {
+                if (sub.topic == topic) { handler = sub.handler; break; }
+            }
+        }
+        if (handler) { handler(data); return; }
+    }
     
     auto to_u8 = [](const std::string &str, uint8_t& out) -> bool {
       const char* begin = str.c_str(); char* end = nullptr;
@@ -628,6 +651,61 @@ void MqttManager::publishHassDiscovery() {
     });
 #endif
 
+    // Reader lockout (see LockoutManager).
+    {
+        const std::string base = m_mqttConfig.mqttClientId + "/lockout";
+        const LockoutManager::Status lo = LockoutManager::instance().status();
+        publishConfig("Reader lockout", "binary_sensor/" + m_mqttConfig.mqttClientId + "/lockout/config", [&](JsonBuilder& p) {
+            cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_lockout").c_str()));
+            p.addString("state_topic", (base + "/state").c_str());
+            p.addString("value_template", "{{ 'ON' if value_json.locked else 'OFF' }}");
+            p.addString("json_attributes_topic", (base + "/state").c_str());
+            p.addString("device_class", "problem");
+            p.addString("icon", "mdi:shield-lock");
+            p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+        });
+        publishConfig("Lock out reader", "button/" + m_mqttConfig.mqttClientId + "/lockout_lock/config", [&](JsonBuilder& p) {
+            cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_lockout_lock").c_str()));
+            p.addString("command_topic", (base + "/set").c_str());
+            p.addString("payload_press", "LOCK");
+            p.addString("icon", "mdi:shield-lock-outline");
+            p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+        });
+        const std::string releaseTopic = "homeassistant/button/" + m_mqttConfig.mqttClientId + "/lockout_release/config";
+        if (lo.settings.allowHaUnlock) {
+            publishConfig("Release lockout", "button/" + m_mqttConfig.mqttClientId + "/lockout_release/config", [&](JsonBuilder& p) {
+                cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_lockout_release").c_str()));
+                p.addString("command_topic", (base + "/set").c_str());
+                p.addString("payload_press", "UNLOCK");
+                p.addString("icon", "mdi:shield-off-outline");
+                p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+            });
+        } else {
+            publish(releaseTopic, "", 1, true); // removes the entity if it existed
+        }
+        const std::string enclosureTopic = "homeassistant/binary_sensor/" + m_mqttConfig.mqttClientId + "/enclosure/config";
+        if (lo.settings.tamperPin != 255) {
+            publishConfig("Reader enclosure", "binary_sensor/" + m_mqttConfig.mqttClientId + "/enclosure/config", [&](JsonBuilder& p) {
+                cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_enclosure").c_str()));
+                p.addString("state_topic", (base + "/state").c_str());
+                p.addString("value_template", "{{ 'ON' if value_json.tamper in ['open', 'error'] else 'OFF' }}");
+                p.addString("device_class", "tamper");
+                p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+            });
+        } else {
+            publish(enclosureTopic, "", 1, true);
+        }
+        publishConfig("Refused opening", "event/" + m_mqttConfig.mqttClientId + "/lockout_attempt/config", [&](JsonBuilder& p) {
+            cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_lockout_attempt").c_str()));
+            p.addString("state_topic", (base + "/attempt").c_str());
+            JsonBuilder types = JsonBuilder::array();
+            types.addItemToArray(JsonGuard(cJSON_CreateString("blocked")));
+            p.addItem("event_types", JsonGuard(types.release()));
+            p.addString("icon", "mdi:door-closed-lock");
+            p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+        });
+    }
+
     ESP_LOGI(TAG, "HASS discovery messages published.");
 }
 
@@ -716,6 +794,23 @@ bool MqttManager::isConnected() const {
 
 std::string MqttManager::clientId() const {
     return m_mqttConfig.mqttClientId;
+}
+
+bool MqttManager::configured() const {
+    return !m_mqttConfig.mqttBroker.empty() && m_mqttConfig.mqttBroker != "0.0.0.0";
+}
+
+void MqttManager::addSubscription(const std::string& topic, std::function<void(const std::string&)> handler) {
+    std::scoped_lock lock(m_extraMutex);
+    m_extraSubscriptions.push_back({topic, std::move(handler)});
+    if (m_isConnected && m_client) {
+        esp_mqtt_client_subscribe(m_client, topic.c_str(), 1);
+    }
+}
+
+void MqttManager::addConnectedHook(std::function<void()> hook) {
+    std::scoped_lock lock(m_extraMutex);
+    m_connectedHooks.push_back(std::move(hook));
 }
 
 void MqttManager::publishMqttStatus(bool connected, MqttErrorCode errorCode, const std::string& errorMessage) {

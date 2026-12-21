@@ -17,6 +17,7 @@
 #include "NukiManager.hpp"
 #include "FingerprintManager.hpp"
 #include "HeapMonitor.hpp"
+#include "LockoutManager.hpp"
 #include <functional>
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_box.h>
@@ -213,6 +214,10 @@ void setup() {
     ESP_LOGI(TAG, "NFC I2C pins: SDA=%d, SCL=%d", activeNfcPins[0], activeNfcPins[1]);
   }
   readerDataManager.begin();
+
+  // Reader lockout (tamper switch, Home Assistant): loaded before the NFC reader
+  // starts, so a lockout stored before a reboot applies from the first tap.
+  LockoutManager::instance().begin(mqttManager.get());
 
   nfcManager = std::make_unique<NfcManager>(readerDataManager,
                               activeNfcPins,

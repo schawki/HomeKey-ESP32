@@ -1,4 +1,5 @@
 #include "FingerprintManager.hpp"
+#include "LockoutManager.hpp"
 #include "GPIOAllocator.hpp"
 #include "app_event_loop.hpp"
 #include "app_events.hpp"
@@ -176,6 +177,17 @@ struct FingerprintManager::Impl {
   }
 
   void publish(bool matched, uint16_t id, uint16_t score) {
+    if (matched && LockoutManager::instance().isBlocked(LockoutManager::Method::Fingerprint)) {
+      LockoutManager::instance().reportBlocked(LockoutManager::Method::Fingerprint,
+                                               "\"fingerId\":" + std::to_string(id));
+      lock();
+      status.lastResult = "blocked";
+      status.lastId = id;
+      status.lastScore = score;
+      lastScanTs = nowMs();
+      unlock();
+      return;
+    }
     lock();
     status.lastResult = matched ? "match" : "no_match";
     status.lastId = matched ? id : -1;

@@ -2,6 +2,8 @@
 #include "app_event_loop.hpp"
 #include "eventStructs.hpp"
 #include "mqtt_client.h"
+#include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,24 @@ public:
      * @brief MQTT client ID, used as the root of this device's topics.
      */
     std::string clientId() const;
+
+    /**
+     * @brief True when a broker is configured (the client may still be offline).
+     */
+    bool configured() const;
+
+    /**
+     * @brief Extra topic subscription for other modules (e.g. LockoutManager).
+     * The handler runs in the MQTT task: keep it short. Re-subscribed on every
+     * (re)connection.
+     */
+    void addSubscription(const std::string& topic, std::function<void(const std::string&)> handler);
+
+    /**
+     * @brief Called after every (re)connection, once subscriptions are in place
+     * (e.g. to republish retained state). Runs in the MQTT task.
+     */
+    void addConnectedHook(std::function<void()> hook);
 
     /**
      * @brief Gets the last MQTT error code.
@@ -128,6 +148,15 @@ private:
     AppEventLoop::SubscriptionHandle m_lock_state_changed;
     AppEventLoop::SubscriptionHandle m_alt_action;
     AppEventLoop::SubscriptionHandle m_nfc_event;
+
+    // Extra subscriptions / hooks registered by other modules.
+    struct ExtraSubscription {
+        std::string topic;
+        std::function<void(const std::string&)> handler;
+    };
+    std::mutex m_extraMutex;
+    std::vector<ExtraSubscription> m_extraSubscriptions;
+    std::vector<std::function<void()>> m_connectedHooks;
 
     // Status tracking (replaces event-based status publishing)
     MqttErrorCode m_lastErrorCode = MqttErrorCode::NONE;

@@ -132,14 +132,21 @@ struct NukiManager::Impl {
                   0, true);
   }
 
-  void publishResult(const char* action, const char* result, const char* source, int errorCode) {
+  void publishResult(const char* action, const char* result, const char* source, int errorCode,
+                     const std::string& suffix) {
     if (!mqtt || !mqtt->isConnected()) return;
+    std::string safeSuffix;
+    for (char ch : suffix) {
+      if (ch == '"' || ch == '\\') safeSuffix += '\\';
+      if (static_cast<unsigned char>(ch) >= 0x20) safeSuffix += ch;
+    }
     std::string payload;
     if (errorCode >= 0) {
-      payload = fmt::format(R"({{"action":"{}","result":"{}","source":"{}","error_code":"0x{:02X}","error":"{}"}})",
-                            action, result, source, errorCode, lockErrorName(errorCode));
+      payload = fmt::format(R"({{"action":"{}","result":"{}","source":"{}","suffix":"{}","error_code":"0x{:02X}","error":"{}"}})",
+                            action, result, source, safeSuffix, errorCode, lockErrorName(errorCode));
     } else {
-      payload = fmt::format(R"({{"action":"{}","result":"{}","source":"{}"}})", action, result, source);
+      payload = fmt::format(R"({{"action":"{}","result":"{}","source":"{}","suffix":"{}"}})", action, result, source,
+                            safeSuffix);
     }
     mqtt->publish(topic("result"), payload, 0, false);
   }
@@ -209,7 +216,7 @@ struct NukiManager::Impl {
     const char* name = actionName(c.action);
     if (!lock->isPairedWithLock()) {
       ESP_LOGW(TAG, "Action %s ignored: not paired", name);
-      recordResult(name, "not_paired", c.source);
+      recordResult(name, "not_paired", c.source, -1, c.suffix);
       return;
     }
     const auto lockAction = static_cast<NukiLock::LockAction>(static_cast<uint8_t>(c.action));
@@ -231,10 +238,11 @@ struct NukiManager::Impl {
       if (!retry) break;
       vTaskDelay(pdMS_TO_TICKS(r == Nuki::CmdResult::Lock_Busy ? 1000 : 200));
     }
-    recordResult(name, cmdResultName(r), c.source, errorCode);
+    recordResult(name, cmdResultName(r), c.source, errorCode, c.suffix);
   }
 
-  void recordResult(const char* action, const char* result, const char* source, int errorCode = -1) {
+  void recordResult(const char* action, const char* result, const char* source, int errorCode = -1,
+                    const char* suffix = "") {
     lockStatus();
     status.lastAction = action;
     status.lastResult = result;
@@ -243,7 +251,7 @@ struct NukiManager::Impl {
     status.lastError = errorCode >= 0 ? lockErrorName(errorCode) : "";
     lastActionTs = nowMs();
     unlockStatus();
-    publishResult(action, result, source, errorCode);
+    publishResult(action, result, source, errorCode, suffix ? std::string(suffix) : std::string());
   }
 
   void handle(const Cmd& c) {

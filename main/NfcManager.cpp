@@ -1,4 +1,5 @@
 #include "NfcManager.hpp"
+#include "LockoutManager.hpp"
 #include "ReaderDataManager.hpp"
 #include "ddk/homekey/ProfileFactory.h"
 #include "ddk/session/AuthOutcome.h"
@@ -446,6 +447,25 @@ void NfcManager::handleHomeKeyAuth(const std::vector<uint8_t>& select_response) 
         }
 
         auto outcome = profile.finalize(session);
+        if (outcome && outcome.state != ddk::FlowState::Failed &&
+            LockoutManager::instance().isBlocked(LockoutManager::Method::HomeKey)) {
+            // Reader locked out: refuse a valid Home Key, tell the phone it failed,
+            // report the attempt and publish a failed tap (red LED, no action).
+            auto hex = [](const std::vector<uint8_t>& v) {
+                static const char* digits = "0123456789ABCDEF";
+                std::string out;
+                for (uint8_t b : v) { out += digits[b >> 4]; out += digits[b & 0x0F]; }
+                return out;
+            };
+            LockoutManager::instance().reportBlocked(
+                LockoutManager::Method::HomeKey,
+                "\"issuerId\":\"" + hex(outcome.issuer->id) + "\",\"endpointId\":\"" + hex(outcome.endpoint->id) + "\"");
+            ddk::AuthOutcome refused = outcome;
+            refused.state = ddk::FlowState::Failed;
+            publishAuthResult(refused, {});
+            profile.control_flow(session, 0x00, 0x00);
+            return;
+        }
         if (outcome) {
             ESP_LOGI(TAG, "Endpoint authenticated in %lli ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - startTime).count());
             publishAuthResult(outcome, m_readerDataManager.reader_identity().sub_identifier);
@@ -483,6 +503,13 @@ void NfcManager::handleHomeKeyAuth(const std::vector<uint8_t>& select_response) 
  * topic.
  */
 void NfcManager::handleGenericTag(const std::vector<uint8_t>& uid, const std::array<uint8_t,2>& atqa, const uint8_t& sak) {
+    if (LockoutManager::instance().isBlocked(LockoutManager::Method::Tag)) {
+        static const char* digits = "0123456789ABCDEF";
+        std::string hex;
+        for (uint8_t b : uid) { hex += digits[b >> 4]; hex += digits[b & 0x0F]; }
+        LockoutManager::instance().reportBlocked(LockoutManager::Method::Tag, "\"uid\":\"" + hex + "\"");
+        return;
+    }
     EventTagTap s{.uid = uid, .atqa = atqa, .sak = sak};
     std::vector<uint8_t> d;
     alpaca::serialize(s, d);

@@ -14,6 +14,8 @@
 #include "NukiManager.hpp"
 #include "FingerprintManager.hpp"
 #include "HeapMonitor.hpp"
+#include "LockoutManager.hpp"
+#include <type_traits>
 #include "ConfigManager.hpp"
 #include "automation/AutomationRegistry.hpp"
 #include "HomeSpan.h"
@@ -506,6 +508,8 @@ void WebServerManager::setupRoutes() {
       {"/nuki", HTTP_POST, handleNukiCommand, this},
       {"/fingerprint", HTTP_GET, handleFingerprintStatus, this},
       {"/fingerprint", HTTP_POST, handleFingerprintCommand, this},
+      {"/lockout", HTTP_GET, handleLockoutStatus, this},
+      {"/lockout", HTTP_POST, handleLockoutCommand, this},
 
       // Action endpoints
       {"/reboot_device", HTTP_POST, handleReboot, this},
@@ -3030,6 +3034,127 @@ esp_err_t WebServerManager::handleFingerprintCommand(httpd_req_t *req) {
   std::string response = JsonBuilder::object()
       .addBool("success", true)
       .addString("message", "Saved. The change takes effect after a reboot.")
+      .toStringUnformatted();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, response.c_str());
+  return ESP_OK;
+}
+
+esp_err_t WebServerManager::handleLockoutStatus(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  const LockoutManager::Status s = LockoutManager::instance().status();
+  std::string response = JsonBuilder::object()
+      .addBool("locked", s.locked)
+      .addString("reason", s.reason.c_str())
+      .addNumber("lockedAgeS", static_cast<double>(s.lockedAgeS))
+      .addString("tamper", s.tamper.c_str())
+      .addString("tamperError", s.tamperError.c_str())
+      .addNumber("maintenanceLeftS", s.maintenanceLeftS)
+      .addBool("mqttConfigured", s.mqttConfigured)
+      .addBool("haReachable", s.haReachable)
+      .addNumber("haUnreachableS", s.haUnreachableS)
+      .addString("suspension", s.suspension.c_str())
+      .addNumber("blockedAttempts", s.blockedAttempts)
+      .addString("lastAttempt", s.lastAttempt.c_str())
+      .addNumber("lastAttemptAgeS", static_cast<double>(s.lastAttemptAgeS))
+      .addBool("blockHomeKey", s.settings.blockHomeKey)
+      .addBool("blockFingerprint", s.settings.blockFingerprint)
+      .addBool("blockTag", s.settings.blockTag)
+      .addBool("allowHaUnlock", s.settings.allowHaUnlock)
+      .addNumber("haLossPolicy", static_cast<int>(s.settings.haLossPolicy))
+      .addNumber("haLossTimeoutMin", s.settings.haLossTimeoutMin)
+      .addNumber("tamperPin", s.settings.tamperPin)
+      .addNumber("maintenanceMin", s.settings.maintenanceMin)
+      .toStringUnformatted();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, response.c_str());
+  return ESP_OK;
+}
+
+// Body: {"cmd":"save", ...settings} | {"cmd":"lock"} | {"cmd":"unlock"}
+//       | {"cmd":"maintenance_start"} | {"cmd":"maintenance_stop"}
+esp_err_t WebServerManager::handleLockoutCommand(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  if (req->content_len >= 512) {
+    return sendJsonError(req, "Request body too large", "413 Payload Too Large");
+  }
+  std::vector<char> content(512, 0);
+  int ret = httpd_req_recv(req, content.data(), content.size() - 1);
+  if (ret <= 0) {
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+  JsonGuard obj(cJSON_Parse(content.data()));
+  if (!obj) {
+    return sendJsonError(req, "Invalid JSON");
+  }
+  const cJSON *cmdItem = cJSON_GetObjectItem(obj.get(), "cmd");
+  if (!cJSON_IsString(cmdItem)) {
+    return sendJsonError(req, "Missing command");
+  }
+  const std::string cmd = cmdItem->valuestring;
+  auto &lo = LockoutManager::instance();
+  std::string message;
+  if (cmd == "lock") {
+    lo.lock("web");
+    message = "Reader locked out.";
+  } else if (cmd == "unlock") {
+    std::string err;
+    if (!lo.unlock("web", &err)) {
+      return sendJsonError(req, err);
+    }
+    message = "Lockout cleared.";
+  } else if (cmd == "maintenance_start") {
+    lo.startMaintenance();
+    message = "Maintenance mode started.";
+  } else if (cmd == "maintenance_stop") {
+    lo.stopMaintenance();
+    message = "Maintenance mode stopped.";
+  } else if (cmd == "save") {
+    LockoutManager::Settings st = lo.status().settings;
+    auto getBool = [&](const char *key, bool &out) {
+      const cJSON *it = cJSON_GetObjectItem(obj.get(), key);
+      if (cJSON_IsBool(it)) out = cJSON_IsTrue(it);
+    };
+    auto getNum = [&](const char *key, int lo_, int hi, auto &out) {
+      const cJSON *it = cJSON_GetObjectItem(obj.get(), key);
+      if (cJSON_IsNumber(it) && it->valueint >= lo_ && it->valueint <= hi) out = static_cast<std::remove_reference_t<decltype(out)>>(it->valueint);
+    };
+    getBool("blockHomeKey", st.blockHomeKey);
+    getBool("blockFingerprint", st.blockFingerprint);
+    getBool("blockTag", st.blockTag);
+    getBool("allowHaUnlock", st.allowHaUnlock);
+    int policy = static_cast<int>(st.haLossPolicy);
+    getNum("haLossPolicy", 0, 2, policy);
+    st.haLossPolicy = static_cast<LockoutManager::HaLossPolicy>(policy);
+    getNum("haLossTimeoutMin", 1, 1440, st.haLossTimeoutMin);
+    getNum("tamperPin", 0, 255, st.tamperPin);
+    getNum("maintenanceMin", 1, 240, st.maintenanceMin);
+    const std::string err = lo.saveSettings(st);
+    if (!err.empty()) {
+      return sendJsonError(req, err);
+    }
+    message = "Saved. A tamper pin change takes effect after a reboot.";
+  } else {
+    return sendJsonError(req, "Unknown command");
+  }
+  std::string response = JsonBuilder::object()
+      .addBool("success", true)
+      .addString("message", message.c_str())
       .toStringUnformatted();
   httpd_resp_set_type(req, "application/json");
   httpd_resp_sendstr(req, response.c_str());

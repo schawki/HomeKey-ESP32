@@ -6,6 +6,7 @@
 	// dismissed: it goes away once Web authentication is turned on.
 	let authDisabled = $state(false);
 	let nukiEnabled = $state(false);
+	let lockedOut = $state(false);
 	let timer: ReturnType<typeof setInterval> | undefined;
 
 	async function check() {
@@ -16,6 +17,12 @@
 			if (body?.success && body.data) authDisabled = body.data.webAuthEnabled === false;
 		} catch {
 			/* device unreachable: keep the last known state */
+		}
+		try {
+			const res = await fetch('/lockout', { cache: 'no-store' });
+			if (res.ok) lockedOut = !!(await res.json()).locked;
+		} catch {
+			/* ignore */
 		}
 		try {
 			const res = await fetch('/nuki', { cache: 'no-store' });
@@ -35,6 +42,13 @@
 	onDestroy(() => clearInterval(timer));
 </script>
 
+{#if lockedOut}
+	<div role="alert" class="alert alert-error rounded-none text-sm py-2 px-4 flex flex-wrap gap-1">
+		<span>
+			The reader is locked out: openings by this reader are refused. See <a class="link font-semibold" href={p('/lockout')}>Lockout</a>.
+		</span>
+	</div>
+{/if}
 {#if authDisabled}
 	<div role="alert" class="alert alert-error rounded-none text-sm py-2 px-4 flex flex-wrap gap-1">
 		<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
