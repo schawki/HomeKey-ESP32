@@ -8,6 +8,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include <algorithm>
+#include <cstring>
 #include <mutex>
 
 static const char* TAG = "Directory";
@@ -128,9 +129,19 @@ struct DirectoryManager::Impl {
   std::string recentWho;
   int64_t recentWhoMs = -1;
 
+  // Recent decisions (RAM only, newest last).
+  struct Recent {
+    int64_t ms = 0;
+    std::string verdict; // granted | denied | unknown | lockout
+    bool allowed = false;
+    std::string summary;
+  };
+  std::vector<Recent> recent;
+
   MqttManager* mqtt = nullptr;
   NvsCredentialStore* store = nullptr;
   std::string topicAccess;
+  std::string topicLast;
   AppEventLoop::SubscriptionHandle accessSub;
 
   // ---- lookups (mutex held) ------------------------------------------------
@@ -394,14 +405,53 @@ struct DirectoryManager::Impl {
   }
 
   // ---- Home Assistant ---------------------------------------------------------
-  void publishAccess(const Identity& id, const char* method) {
-    std::string payload = std::string("{\"event_type\":\"") + id.verdict + "\",\"method\":\"" + method +
-                          "\",\"allowed\":" + (id.allowed ? "true" : "false");
+  static const char* methodLabel(const char* method) {
+    if (strcmp(method, "homekey") == 0) return "Home Key";
+    if (strcmp(method, "tag") == 0) return "NFC tag";
+    if (strcmp(method, "fingerprint") == 0) return "fingerprint";
+    return method;
+  }
+
+  // One readable line, e.g. "Saad · iPhone (Home Key)" or "Refused: unknown NFC tag".
+  static std::string summaryOf(const Identity& id, const char* method, bool lockout) {
+    std::string what;
+    if (id.known) {
+      what = id.person + " \xC2\xB7 " + id.label + " (" + methodLabel(method) + ")";
+    } else {
+      what = std::string("unknown ") + methodLabel(method);
+    }
+    if (lockout) return "Refused (lockout): " + what;
+    if (!id.allowed) return "Refused: " + what;
+    if (!id.known) return "Opened by an " + what + " (not in the directory)";
+    return what;
+  }
+
+  // Mutex NOT held. Records the decision and sends it to Home Assistant.
+  void record(const Identity& id, const char* method, bool lockout) {
+    const std::string summary = summaryOf(id, method, lockout);
+    {
+      std::scoped_lock lock(mutex);
+      if (recent.size() >= kMaxRecent) recent.erase(recent.begin());
+      Recent r;
+      r.ms = nowMs();
+      r.verdict = lockout ? "lockout" : id.verdict;
+      r.allowed = id.allowed && !lockout;
+      r.summary = summary;
+      recent.push_back(std::move(r));
+    }
+    std::string payload = std::string("{\"event_type\":\"") + (lockout ? "denied" : id.verdict.c_str()) +
+                          "\",\"method\":\"" + method + "\",\"allowed\":" + (id.allowed && !lockout ? "true" : "false") +
+                          ",\"lockout\":" + (lockout ? "true" : "false");
     if (id.known) {
       payload += ",\"person\":\"" + jsonEscape(id.person) + "\",\"credential\":\"" + jsonEscape(id.label) +
                  "\",\"credential_id\":" + std::to_string(id.credentialId);
     }
-    payload += "}";
+    // The event loop carries at most 256 bytes: shorten the summary if needed
+    // (only with very long names).
+    std::string sum = summary;
+    while (payload.size() + jsonEscape(sum).size() + 14 > 256 && !sum.empty())
+      sum = utf8Prefix(sum, sum.size() - 1);
+    payload += ",\"summary\":\"" + jsonEscape(sum) + "\"}";
     AppEventLoop::publish(DIRECTORY_EVENT, DIRECTORY_ACCESS, payload.data(), payload.size());
   }
 };
@@ -427,10 +477,16 @@ void DirectoryManager::begin(MqttManager* mqtt, NvsCredentialStore& store) {
              (unsigned)m->creds.size(), m->requireAuthorization ? "required" : "not required");
   }
   m->mqtt = mqtt;
-  if (mqtt && mqtt->configured()) m->topicAccess = mqtt->clientId() + "/directory/access";
+  if (mqtt && mqtt->configured()) {
+    m->topicAccess = mqtt->clientId() + "/directory/access";
+    m->topicLast = mqtt->clientId() + "/directory/last";
+  }
   m->accessSub = AppEventLoop::subscribe(DIRECTORY_EVENT, DIRECTORY_ACCESS, [this](const uint8_t* data, size_t size) {
     if (!m->mqtt || m->topicAccess.empty() || !m->mqtt->isConnected() || !data || size == 0) return;
-    m->mqtt->publish(m->topicAccess, std::string(reinterpret_cast<const char*>(data), size), 0, false);
+    const std::string payload(reinterpret_cast<const char*>(data), size);
+    // Lockout refusals already have their own "Refused opening" event.
+    if (payload.find("\"lockout\":true") == std::string::npos) m->mqtt->publish(m->topicAccess, payload, 0, false);
+    m->mqtt->publish(m->topicLast, payload, 0, true); // retained: "Last access" survives an HA restart
   });
 }
 
@@ -466,7 +522,7 @@ DirectoryManager::Identity DirectoryManager::checkHomeKey(const std::vector<uint
     }
   }
   ESP_LOGI(TAG, "Home Key %s: %s", id.verdict.c_str(), id.known ? id.who().c_str() : "not in the directory");
-  m->publishAccess(id, "homekey");
+  m->record(id, "homekey", false);
   return id;
 }
 
@@ -487,8 +543,12 @@ DirectoryManager::Identity DirectoryManager::checkTag(const std::vector<uint8_t>
     }
   }
   ESP_LOGI(TAG, "Tag %s: %s", id.verdict.c_str(), id.known ? id.who().c_str() : "not in the directory");
-  m->publishAccess(id, "tag");
+  m->record(id, "tag", false);
   return id;
+}
+
+void DirectoryManager::noteLockoutRefusal(const char* method, const Identity& id) {
+  m->record(id, method, true);
 }
 
 std::string DirectoryManager::takeRecentWho() {
@@ -504,7 +564,7 @@ std::string DirectoryManager::toJson() {
   std::scoped_lock lock(m->mutex);
   const int64_t now = nowMs();
   std::string out;
-  out.reserve(256 + m->persons.size() * 48 + m->creds.size() * 140 + m->pending.size() * 110);
+  out.reserve(256 + m->persons.size() * 48 + m->creds.size() * 140 + m->pending.size() * 110 + m->recent.size() * 100);
   out += "{\"requireAuthorization\":";
   out += m->requireAuthorization ? "true" : "false";
   out += ",\"limits\":{\"persons\":" + std::to_string(kMaxPersons) + ",\"credentials\":" +
@@ -534,6 +594,13 @@ std::string DirectoryManager::toJson() {
            hex(p.ident) + "\",\"issuer\":\"" + hex(p.issuer) + "\",\"count\":" + std::to_string(p.count) +
            ",\"firstAgeS\":" + std::to_string((now - p.firstMs) / 1000) +
            ",\"lastAgeS\":" + std::to_string((now - p.lastMs) / 1000) + "}";
+  }
+  out += "],\"recent\":[";
+  for (size_t i = m->recent.size(); i-- > 0;) {
+    const auto& r = m->recent[i];
+    if (i + 1 != m->recent.size()) out += ",";
+    out += "{\"ageS\":" + std::to_string((now - r.ms) / 1000) + ",\"verdict\":\"" + r.verdict +
+           "\",\"allowed\":" + (r.allowed ? "true" : "false") + ",\"summary\":\"" + jsonEscape(r.summary) + "\"}";
   }
   out += "]}";
   return out;

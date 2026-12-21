@@ -53,6 +53,10 @@ public:
   Identity checkHomeKey(const std::vector<uint8_t>& issuerId, const std::vector<uint8_t>& endpointId);
   Identity checkTag(const std::vector<uint8_t>& uid);
 
+  /// A reader part refused an opening because of a lockout: kept in the
+  /// recent openings list and in Home Assistant's "Last access".
+  void noteLockoutRefusal(const char* method, const Identity& id);
+
   /// Name of the last authorized opening (within a few seconds), then forgotten.
   /// Used by the Nuki action for its log suffix.
   std::string takeRecentWho();
@@ -65,6 +69,7 @@ public:
   static constexpr size_t kMaxPersons = 16;
   static constexpr size_t kMaxCredentials = 48;
   static constexpr size_t kMaxPending = 8;
+  static constexpr size_t kMaxRecent = 10;
   static constexpr size_t kNameMax = 23;   ///< bytes, person names and labels
   static constexpr size_t kNukiSuffixMax = 19;
 

@@ -479,6 +479,7 @@ void NfcManager::handleHomeKeyAuth(const std::vector<uint8_t>& select_response) 
                                       hex(outcome.endpoint->id) + "\"";
                 if (who.known) details += ",\"person\":\"" + jsonEsc(who.person) + "\",\"credential\":\"" + jsonEsc(who.label) + "\"";
                 LockoutManager::instance().reportBlocked(LockoutManager::Method::HomeKey, details);
+                directory.noteLockoutRefusal("homekey", who);
                 refuse();
                 return;
             }
@@ -552,6 +553,7 @@ void NfcManager::handleGenericTag(const std::vector<uint8_t>& uid, const std::ar
             details = "\"credential\":\"unknown tag\"";
         }
         LockoutManager::instance().reportBlocked(LockoutManager::Method::Tag, details);
+        directory.noteLockoutRefusal("tag", who);
         deny();
         return;
     }

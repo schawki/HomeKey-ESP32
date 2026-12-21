@@ -24,8 +24,10 @@
 		firstAgeS: number;
 		lastAgeS: number;
 	};
+	type Recent = { ageS: number; verdict: string; allowed: boolean; summary: string };
 	type Directory = {
 		requireAuthorization: boolean;
+		recent: Recent[];
 		limits: { persons: number; credentials: number; name: number };
 		persons: Person[];
 		credentials: Credential[];
@@ -167,6 +169,30 @@
 	</div>
 
 	{#if dir}
+		<!-- Recent openings -->
+		<div class="card bg-base-200 shadow-xl">
+			<div class="card-body p-4 space-y-2">
+				<h2 class="text-lg font-semibold">Recent openings</h2>
+				{#if dir.recent.length === 0}
+					<p class="text-sm text-base-content/60">Nothing since the last restart.</p>
+				{:else}
+					<ul class="space-y-1 text-sm">
+						{#each dir.recent as r, i (i)}
+							<li class="flex items-center gap-2">
+								<span class="badge badge-sm {r.allowed ? 'badge-success' : 'badge-error'}">{r.allowed ? 'opened' : 'refused'}</span>
+								<span class="font-medium">{r.summary}</span>
+								<span class="text-base-content/60">{duration(r.ageS)} ago</span>
+							</li>
+						{/each}
+					</ul>
+					<p class="text-xs text-base-content/60">
+						The last {10} decisions, kept until the next restart. The Nuki app's activity log and Home Assistant keep the
+						full history.
+					</p>
+				{/if}
+			</div>
+		</div>
+
 		<!-- Pending -->
 		<div class="card bg-base-200 shadow-xl">
 			<div class="card-body p-4 space-y-3">

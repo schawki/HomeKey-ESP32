@@ -7,6 +7,8 @@
 #include "JsonGuard.hpp"
 #include <cstdlib>
 #include <esp_log.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <esp_app_desc.h>
 #include "eventStructs.hpp"
 #include <string>
@@ -544,6 +546,8 @@ void MqttManager::publishUidTap(const std::vector<uint8_t>& uid, const std::arra
  * state and command topics, payload values for lock states, and the availability topic. The NFC/tag payload
  * includes the topic and a JSON value template for extracting the tag UID.
  */
+static constexpr int kDiscoveryGapMs = 150;
+
 void MqttManager::publishHassDiscovery() {
     ESP_LOGI(TAG, "Publishing Home Assistant discovery messages...");
 
@@ -593,6 +597,10 @@ void MqttManager::publishHassDiscovery() {
         std::string payloadStr = payload.toStringUnformatted();
         std::string topic = "homeassistant/" + topicSuffix;
         publish(topic, payloadStr, 0, true); // QoS 0: discovery is retained and resent on every (re)connect; QoS 1 overflowed the 2 KB outbox
+        // Spread the messages out: sent back to back, their network buffers
+        // pile up (~20 KB at boot on a board without PSRAM) before the broker
+        // acknowledges them. A short pause lets each one leave first.
+        vTaskDelay(pdMS_TO_TICKS(kDiscoveryGapMs));
     };
 
     // Publish Lock config
@@ -644,7 +652,7 @@ void MqttManager::publishHassDiscovery() {
     publishConfig("Nuki last action", "sensor/" + m_mqttConfig.mqttClientId + "/nuki_last_action/config", [&](JsonBuilder& p) {
         cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_nuki_last_action").c_str()));
         p.addString("state_topic", (m_mqttConfig.mqttClientId + "/nuki/result").c_str());
-        p.addString("value_template", "{{ value_json.action }}: {{ value_json.result }}");
+        p.addString("value_template", "{{ value_json.action }}: {{ value_json.result }}{% if value_json.suffix %} ({{ value_json.suffix }}){% endif %}");
         p.addString("json_attributes_topic", (m_mqttConfig.mqttClientId + "/nuki/result").c_str());
         p.addString("icon", "mdi:lock-smart");
         p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
@@ -708,6 +716,14 @@ void MqttManager::publishHassDiscovery() {
 
     // Credential directory (see DirectoryManager): one event per opening decision,
     // with the person and credential names (never tag UIDs).
+    publishConfig("Last access", "sensor/" + m_mqttConfig.mqttClientId + "/directory_last/config", [&](JsonBuilder& p) {
+        cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_directory_last").c_str()));
+        p.addString("state_topic", (m_mqttConfig.mqttClientId + "/directory/last").c_str());
+        p.addString("value_template", "{{ value_json.summary }}");
+        p.addString("json_attributes_topic", (m_mqttConfig.mqttClientId + "/directory/last").c_str());
+        p.addString("icon", "mdi:door-open");
+        p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+    });
     publishConfig("Access", "event/" + m_mqttConfig.mqttClientId + "/directory_access/config", [&](JsonBuilder& p) {
         cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_directory_access").c_str()));
         p.addString("state_topic", (m_mqttConfig.mqttClientId + "/directory/access").c_str());
