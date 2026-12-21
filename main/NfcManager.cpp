@@ -1,5 +1,6 @@
 #include "NfcManager.hpp"
 #include "LockoutManager.hpp"
+#include "DirectoryManager.hpp"
 #include "ReaderDataManager.hpp"
 #include "ddk/homekey/ProfileFactory.h"
 #include "ddk/session/AuthOutcome.h"
@@ -447,24 +448,46 @@ void NfcManager::handleHomeKeyAuth(const std::vector<uint8_t>& select_response) 
         }
 
         auto outcome = profile.finalize(session);
-        if (outcome && outcome.state != ddk::FlowState::Failed &&
-            LockoutManager::instance().isBlocked(LockoutManager::Method::HomeKey)) {
-            // Reader locked out: refuse a valid Home Key, tell the phone it failed,
-            // report the attempt and publish a failed tap (red LED, no action).
+        if (outcome && outcome.state != ddk::FlowState::Failed) {
             auto hex = [](const std::vector<uint8_t>& v) {
                 static const char* digits = "0123456789ABCDEF";
                 std::string out;
                 for (uint8_t b : v) { out += digits[b >> 4]; out += digits[b & 0x0F]; }
                 return out;
             };
-            LockoutManager::instance().reportBlocked(
-                LockoutManager::Method::HomeKey,
-                "\"issuerId\":\"" + hex(outcome.issuer->id) + "\",\"endpointId\":\"" + hex(outcome.endpoint->id) + "\"");
-            ddk::AuthOutcome refused = outcome;
-            refused.state = ddk::FlowState::Failed;
-            publishAuthResult(refused, {});
-            profile.control_flow(session, 0x00, 0x00);
-            return;
+            auto jsonEsc = [](const std::string& in) {
+                std::string out;
+                for (char c : in) {
+                    if (c == '"' || c == '\\') out += '\\';
+                    if (static_cast<unsigned char>(c) >= 0x20) out += c;
+                }
+                return out;
+            };
+            // Refuse a valid Home Key: tell the phone it failed and publish a
+            // failed tap (red LED, no action).
+            auto refuse = [&]() {
+                ddk::AuthOutcome refused = outcome;
+                refused.state = ddk::FlowState::Failed;
+                publishAuthResult(refused, {});
+                profile.control_flow(session, 0x00, 0x00);
+            };
+            auto& directory = DirectoryManager::instance();
+            if (LockoutManager::instance().isBlocked(LockoutManager::Method::HomeKey)) {
+                // Reader locked out: report the attempt (with the name when known).
+                const auto who = directory.identifyHomeKey(outcome.issuer->id, outcome.endpoint->id);
+                std::string details = "\"issuerId\":\"" + hex(outcome.issuer->id) + "\",\"endpointId\":\"" +
+                                      hex(outcome.endpoint->id) + "\"";
+                if (who.known) details += ",\"person\":\"" + jsonEsc(who.person) + "\",\"credential\":\"" + jsonEsc(who.label) + "\"";
+                LockoutManager::instance().reportBlocked(LockoutManager::Method::HomeKey, details);
+                refuse();
+                return;
+            }
+            // Credential directory: only authorized Home Keys open.
+            const auto id = directory.checkHomeKey(outcome.issuer->id, outcome.endpoint->id);
+            if (!id.allowed) {
+                refuse();
+                return;
+            }
         }
         if (outcome) {
             ESP_LOGI(TAG, "Endpoint authenticated in %lli ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - startTime).count());
@@ -503,11 +526,37 @@ void NfcManager::handleHomeKeyAuth(const std::vector<uint8_t>& select_response) 
  * topic.
  */
 void NfcManager::handleGenericTag(const std::vector<uint8_t>& uid, const std::array<uint8_t,2>& atqa, const uint8_t& sak) {
+    // Refused tags only get failure feedback: no tap event, so no automation runs
+    // and the UID is not published.
+    auto deny = []() {
+        NfcEvent event{.type=TAG_DENIED, .data={}};
+        std::vector<uint8_t> event_data;
+        alpaca::serialize(event, event_data);
+        AppEventLoop::publish(NFC_EVENT, NFC_TAP_EVENT, event_data.data(), event_data.size());
+    };
+    auto& directory = DirectoryManager::instance();
     if (LockoutManager::instance().isBlocked(LockoutManager::Method::Tag)) {
-        static const char* digits = "0123456789ABCDEF";
-        std::string hex;
-        for (uint8_t b : uid) { hex += digits[b >> 4]; hex += digits[b & 0x0F]; }
-        LockoutManager::instance().reportBlocked(LockoutManager::Method::Tag, "\"uid\":\"" + hex + "\"");
+        const auto who = directory.identifyTag(uid);
+        std::string details;
+        if (who.known) {
+            auto esc = [](const std::string& in) {
+                std::string out;
+                for (char c : in) {
+                    if (c == '"' || c == '\\') out += '\\';
+                    if (static_cast<unsigned char>(c) >= 0x20) out += c;
+                }
+                return out;
+            };
+            details = "\"person\":\"" + esc(who.person) + "\",\"credential\":\"" + esc(who.label) + "\"";
+        } else {
+            details = "\"credential\":\"unknown tag\"";
+        }
+        LockoutManager::instance().reportBlocked(LockoutManager::Method::Tag, details);
+        deny();
+        return;
+    }
+    if (!directory.checkTag(uid).allowed) {
+        deny();
         return;
     }
     EventTagTap s{.uid = uid, .atqa = atqa, .sak = sak};

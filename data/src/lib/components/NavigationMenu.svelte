@@ -150,6 +150,17 @@
 			</a>
 		</li>
 		<li class="my-1" role="menuitem">
+			<a href={p('/directory')} class="text-lg flex items-center" {@attach isActiveLink({ className: 'bg-neutral' })}>
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="h-6 w-6 mr-1" aria-hidden="true">
+					<circle cx="9" cy="8" r="3.25" />
+					<path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" stroke-linecap="round" />
+					<circle cx="17.5" cy="11.5" r="2" />
+					<path d="M17.5 13.5V19M17.5 16.5h1.75M17.5 18.5h1.25" stroke-linecap="round" />
+				</svg>
+				Directory
+			</a>
+		</li>
+		<li class="my-1" role="menuitem">
 			<a href={p('/lockout')} class="text-lg flex items-center" {@attach isActiveLink({ className: 'bg-neutral' })}>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="h-6 w-6 mr-1" aria-hidden="true">
 					<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z" stroke-linejoin="round" />

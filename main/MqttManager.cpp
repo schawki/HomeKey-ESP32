@@ -706,6 +706,20 @@ void MqttManager::publishHassDiscovery() {
         });
     }
 
+    // Credential directory (see DirectoryManager): one event per opening decision,
+    // with the person and credential names (never tag UIDs).
+    publishConfig("Access", "event/" + m_mqttConfig.mqttClientId + "/directory_access/config", [&](JsonBuilder& p) {
+        cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_directory_access").c_str()));
+        p.addString("state_topic", (m_mqttConfig.mqttClientId + "/directory/access").c_str());
+        JsonBuilder types = JsonBuilder::array();
+        types.addItemToArray(JsonGuard(cJSON_CreateString("granted")));
+        types.addItemToArray(JsonGuard(cJSON_CreateString("denied")));
+        types.addItemToArray(JsonGuard(cJSON_CreateString("unknown")));
+        p.addItem("event_types", JsonGuard(types.release()));
+        p.addString("icon", "mdi:account-key");
+        p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
+    });
+
     ESP_LOGI(TAG, "HASS discovery messages published.");
 }
 

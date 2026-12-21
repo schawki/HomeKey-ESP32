@@ -15,6 +15,7 @@
 #include "FingerprintManager.hpp"
 #include "HeapMonitor.hpp"
 #include "LockoutManager.hpp"
+#include "DirectoryManager.hpp"
 #include <type_traits>
 #include "ConfigManager.hpp"
 #include "automation/AutomationRegistry.hpp"
@@ -274,7 +275,7 @@ void WebServerManager::begin() {
   bool isHttpsActive = !isApMode && shouldEnableHttps();
 
   httpd_ssl_config_t ssl_config = HTTPD_SSL_CONFIG_DEFAULT();
-  ssl_config.httpd.max_uri_handlers = 24;
+  ssl_config.httpd.max_uri_handlers = 28;
   ssl_config.httpd.max_open_sockets = 4;
   ssl_config.httpd.stack_size = 8192;
   ssl_config.httpd.uri_match_fn = httpd_uri_match_wildcard;
@@ -510,6 +511,8 @@ void WebServerManager::setupRoutes() {
       {"/fingerprint", HTTP_POST, handleFingerprintCommand, this},
       {"/lockout", HTTP_GET, handleLockoutStatus, this},
       {"/lockout", HTTP_POST, handleLockoutCommand, this},
+      {"/directory", HTTP_GET, handleDirectoryStatus, this},
+      {"/directory", HTTP_POST, handleDirectoryCommand, this},
 
       // Action endpoints
       {"/reboot_device", HTTP_POST, handleReboot, this},
@@ -3151,6 +3154,58 @@ esp_err_t WebServerManager::handleLockoutCommand(httpd_req_t *req) {
     message = "Saved. A tamper pin change takes effect after a reboot.";
   } else {
     return sendJsonError(req, "Unknown command");
+  }
+  std::string response = JsonBuilder::object()
+      .addBool("success", true)
+      .addString("message", message.c_str())
+      .toStringUnformatted();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, response.c_str());
+  return ESP_OK;
+}
+
+esp_err_t WebServerManager::handleDirectoryStatus(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  const std::string response = DirectoryManager::instance().toJson();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, response.data(), response.size());
+  return ESP_OK;
+}
+
+// Body: {"cmd": "...", ...} — see DirectoryManager::command().
+esp_err_t WebServerManager::handleDirectoryCommand(httpd_req_t *req) {
+  WebServerManager *instance = getInstance(req);
+  if (!instance) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  if (!instance->basicAuth(req)) {
+    return sendAuthFailure(req);
+  }
+  if (req->content_len >= 512) {
+    return sendJsonError(req, "Request body too large", "413 Payload Too Large");
+  }
+  std::vector<char> content(512, 0);
+  int ret = httpd_req_recv(req, content.data(), content.size() - 1);
+  if (ret <= 0) {
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+  JsonGuard obj(cJSON_Parse(content.data()));
+  if (!obj) {
+    return sendJsonError(req, "Invalid JSON");
+  }
+  std::string message;
+  const std::string err = DirectoryManager::instance().command(obj.get(), message);
+  if (!err.empty()) {
+    return sendJsonError(req, err);
   }
   std::string response = JsonBuilder::object()
       .addBool("success", true)

@@ -16,6 +16,7 @@
 #include "HardwareManager.hpp"
 #include "GPIOAllocator.hpp"
 #include "NukiManager.hpp"
+#include "DirectoryManager.hpp"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -136,7 +137,8 @@ struct DelayAction {
 #if CONFIG_BT_NIMBLE_ENABLED
 // --- nuki_action -----------------------------------------------------------
 // Params: "action" (unlock | lock | unlatch | lockngo | lockngo_unlatch),
-//         "suffix" (optional, shown in the Nuki app's activity log).
+//         "suffix" (optional, shown in the Nuki app's activity log; empty or
+//         "{who}" = the person and credential from the directory).
 // Queued to NukiManager, which talks to the lock over Bluetooth; this returns
 // immediately and the result is published on <client id>/nuki/result.
 struct NukiActionUnit {
@@ -154,9 +156,17 @@ struct NukiActionUnit {
       if (ctx.services) ctx.services->logActionError("nuki_action: unknown action");
       return;
     }
+    // Suffix shown in the Nuki log. Empty: who opened (from the directory, e.g.
+    // "Saad iPhone"); "{who}" inside the text is replaced the same way.
     auto sfx = p.find("suffix");
-    if (!NukiManager::instance().requestAction(action, "automation",
-                                               sfx == p.end() ? std::string{} : sfx->second)) {
+    std::string suffix = sfx == p.end() ? std::string{} : sfx->second;
+    const size_t at = suffix.find("{who}");
+    if (suffix.empty()) {
+      suffix = DirectoryManager::instance().takeRecentWho();
+    } else if (at != std::string::npos) {
+      suffix.replace(at, 5, DirectoryManager::instance().takeRecentWho());
+    }
+    if (!NukiManager::instance().requestAction(action, "automation", suffix)) {
       if (ctx.services) ctx.services->logActionError("nuki_action: Nuki link not ready (disabled, not paired or busy)");
     }
   }

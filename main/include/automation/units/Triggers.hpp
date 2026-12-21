@@ -86,6 +86,7 @@ struct NfcTapTrigger {
     std::error_code ec;
     NfcEvent ev = alpaca::deserialize<NfcEvent>(payload, ec);
     if (ec) return false;
+    if (ev.type != HOMEKEY_TAP && ev.type != TAG_TAP) return false; // e.g. TAG_DENIED: refused tag
     const bool isHomekey = ev.type == HOMEKEY_TAP;
     const char* typeFilter = "any";
     if (auto it = f.find("type"); it != f.end() && !it->second.empty()) typeFilter = it->second.c_str();

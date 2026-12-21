@@ -129,11 +129,18 @@
 	function attemptText(json: string) {
 		try {
 			const a = JSON.parse(json);
+			const who = a.person ? `${a.person}${a.credential ? ` (${a.credential})` : ''}` : '';
 			const what =
 				a.method === 'homekey'
-					? `HomeKey (issuer ${a.issuerId}, device ${a.endpointId})`
+					? who
+						? `HomeKey, ${who}`
+						: `HomeKey (issuer ${a.issuerId}, device ${a.endpointId})`
 					: a.method === 'tag'
-						? `NFC tag ${a.uid}`
+						? who
+							? `NFC tag, ${who}`
+							: a.uid
+								? `NFC tag ${a.uid}`
+								: 'unknown NFC tag'
 						: a.method === 'fingerprint'
 							? `fingerprint #${a.fingerId}`
 							: a.method;

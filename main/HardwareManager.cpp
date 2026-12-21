@@ -209,6 +209,9 @@ void HardwareManager::begin() {
         }
       }
       break;
+      case TAG_DENIED:
+        showFailureFeedback();
+      break;
       default:
       break;
     }

@@ -140,6 +140,8 @@ private:
   static esp_err_t handleFingerprintCommand(httpd_req_t *req);
   static esp_err_t handleLockoutStatus(httpd_req_t *req);
   static esp_err_t handleLockoutCommand(httpd_req_t *req);
+  static esp_err_t handleDirectoryStatus(httpd_req_t *req);
+  static esp_err_t handleDirectoryCommand(httpd_req_t *req);
   static esp_err_t handleHKReset(httpd_req_t *req);
   static esp_err_t handleWifiReset(httpd_req_t *req);
   static esp_err_t handleStartConfigAP(httpd_req_t *req);

@@ -58,3 +58,8 @@ enum {
     LOCKOUT_CHANGED,   // lockout / tamper / suspension state changed (no payload)
     LOCKOUT_ATTEMPT,   // an opening was refused (payload: JSON text)
 };
+
+ESP_EVENT_DECLARE_BASE(DIRECTORY_EVENT);
+enum {
+    DIRECTORY_ACCESS,  // an opening was decided by the directory (payload: JSON text)
+};

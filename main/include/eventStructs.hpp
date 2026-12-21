@@ -62,7 +62,8 @@ enum NfcEventType : uint8_t {
     HOMEKEY_TAP,
     TAG_TAP,
     UPDATE_ECP,
-    FORCE_AUTH_FLOW
+    FORCE_AUTH_FLOW,
+    TAG_DENIED       // tag refused by the directory or a lockout: failure feedback only
 };
 
 struct NfcEvent {
