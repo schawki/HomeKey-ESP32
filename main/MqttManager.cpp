@@ -592,7 +592,7 @@ void MqttManager::publishHassDiscovery() {
 
         std::string payloadStr = payload.toStringUnformatted();
         std::string topic = "homeassistant/" + topicSuffix;
-        publish(topic, payloadStr, 1, true);
+        publish(topic, payloadStr, 0, true); // QoS 0: discovery is retained and resent on every (re)connect; QoS 1 overflowed the 2 KB outbox
     };
 
     // Publish Lock config
@@ -681,7 +681,7 @@ void MqttManager::publishHassDiscovery() {
                 p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
             });
         } else {
-            publish(releaseTopic, "", 1, true); // removes the entity if it existed
+            publish(releaseTopic, "", 0, true); // removes the entity if it existed
         }
         const std::string enclosureTopic = "homeassistant/binary_sensor/" + m_mqttConfig.mqttClientId + "/enclosure/config";
         if (lo.settings.tamperPin != 255) {
@@ -693,7 +693,7 @@ void MqttManager::publishHassDiscovery() {
                 p.addString("availability_topic", m_mqttConfig.lwtTopic.c_str());
             });
         } else {
-            publish(enclosureTopic, "", 1, true);
+            publish(enclosureTopic, "", 0, true);
         }
         publishConfig("Refused opening", "event/" + m_mqttConfig.mqttClientId + "/lockout_attempt/config", [&](JsonBuilder& p) {
             cJSON_ReplaceItemInObject(p.get(), "unique_id", cJSON_CreateString((deviceID + "_lockout_attempt").c_str()));
